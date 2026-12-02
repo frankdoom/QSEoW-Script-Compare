@@ -59,6 +59,7 @@ With an explicit server and output folder:
 | `-Server` | no | QSEoW hostname or FQDN. Default: `server-address` (placeholder, edit it). |
 | `-CartellaOut` | no | Output folder, created if missing. Default: `out-path` (placeholder, edit it). |
 | `-EsportaCsv` | no | Switch. Also writes two CSV files (one pair per run) that can be loaded in a Qlik Sense app. See [Qlik-ready CSV output](#qlik-ready-csv-output-optional). |
+| `-ConservaQvf` | no | Switch, for troubleshooting. Keeps a copy of the two exported `.qvf` files in the output folder. Combine with `-Verbose` to see in which stream of the `.qvf` the script was found. |
 
 The app GUIDs can be found in the QMC (Apps) or in the app URL.
 
@@ -151,7 +152,7 @@ Both files are UTF-8 (with BOM), use `;` as the delimiter and have a header row.
 
 - **Tabs are matched by name** (case-sensitive). A renamed tab appears as one tab only in the old app and one only in the new app. Duplicate names are suffixed with `#2`, `#3`, ...
 - **The diff is line-based**, not statement-based: a statement spread over several lines is reported line by line. **Comments are part of the script**, so changes in comments (e.g. changelog lines) are reported as differences.
-- **Script extraction is heuristic**: the script is found by looking for Zlib streams in the `.qvf` that look like a Qlik script. It works on the versions tested, but may need adjusting if the `.qvf` format changes.
+- **Script extraction is heuristic**: the script is found by looking for Zlib streams in the `.qvf` that look like a Qlik script. It works on the versions tested, but may need adjusting if the `.qvf` format changes. An empty or whitespace-only script is never accepted as a result: the script keeps looking and, if it finds nothing, stops with an error instead of producing an empty `.qvs`. In that case run it again with `-ConservaQvf -Verbose` to keep the `.qvf` files and see where the script was found.
 - For a single tab larger than roughly 5000 lines per side, the full LCS would be too heavy: the script warns and reports the changed area as all-removed / all-added.
 - `Connect-Qlik` is called with `-TrustAllCerts`, so the server certificate is **not validated**. Remove that switch in the script if your server has a trusted certificate.
 - The user running the script must be allowed to export both apps.
