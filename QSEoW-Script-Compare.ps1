@@ -32,6 +32,16 @@ The hostname or FQDN of the Qlik Sense server. Defaults to "server-address".
 The destination directory where the extracted .qvs scripts and the diff report are saved.
 Defaults to "out-path".
 
+.PARAMETER EsportaCsv
+Optional switch. In addition to the .txt report, writes two CSV files (UTF-8 with BOM,
+";" delimiter) that can be loaded in a Qlik Sense app, one pair per run:
+  Diff_Righe_<timestamp>.csv : one row per changed line
+      (RunId, AppVecchiaId, AppVecchiaNome, AppNuovaId, AppNuovaNome, Tab, Tipo, Riga, Testo, IsCommento)
+  Diff_Tab_<timestamp>.csv   : one row per tab
+      (RunId, AppVecchiaId, AppVecchiaNome, AppNuovaId, AppNuovaNome, Tab, Stato, RigheAggiunte, RigheRimosse)
+Tipo is "+" (line only in the new app) or "-" (line only in the old app).
+IsCommento is 1 when the line starts with "//", otherwise 0.
+
 .EXAMPLE
 .\QSEoW-Script-Compare.ps1 -AppIdVecchia "b1b98848-7813-40ca-9563-8585230c189a" -AppIdNuova "869db585-502c-4454-b6d6-2e7654b87fb7"
 
@@ -71,7 +81,10 @@ param(
     [ValidateScript({
         if (Test-Path -LiteralPath $_ -IsValid) { $true } else { throw "Il percorso '$_' non e' valido." }
     })]
-    [string]$CartellaOut = "out-path"
+    [string]$CartellaOut = "out-path",
+
+    [Parameter(Mandatory=$false)]
+    [switch]$EsportaCsv
 )
 
 $ErrorActionPreference = 'Stop'
@@ -282,6 +295,20 @@ function Get-RigheDiff {
     return ,$ops
 }
 
+function Write-CsvFile {
+    # Scrive un CSV (delimitatore ";", UTF-8 con BOM). Se non ci sono righe scrive comunque l'intestazione,
+    # cosi' lo schema resta coerente tra le esecuzioni.
+    param($Righe, [string]$Path, [string[]]$Colonne)
+
+    $linee = New-Object 'System.Collections.Generic.List[string]'
+    if ($Righe.Count -gt 0) {
+        foreach ($l in ($Righe | ConvertTo-Csv -Delimiter ';' -NoTypeInformation)) { $linee.Add($l) }
+    } else {
+        $linee.Add((($Colonne | ForEach-Object { '"' + $_ + '"' }) -join ';'))
+    }
+    [System.IO.File]::WriteAllLines($Path, $linee.ToArray(), $Utf8Bom)
+}
+
 $TempDir = Join-Path $env:TEMP "QlikScriptExtract_$(Get-Random)"
 
 try {
@@ -343,11 +370,31 @@ try {
         }
     }
 
+    $RigheCsv = New-Object 'System.Collections.Generic.List[object]'
+    $TabCsv   = New-Object 'System.Collections.Generic.List[object]'
+
     $Linea = '-' * 68
     foreach ($c in $Coppie) {
         $ops  = Get-RigheDiff -Vecchie $c.Vecchie -Nuove $c.Nuove -NomeTab $c.Nome
         $piu  = @($ops | Where-Object { $_.Tipo -eq '+' }).Count
         $meno = @($ops | Where-Object { $_.Tipo -eq '-' }).Count
+
+        if ($EsportaCsv) {
+            if ($c.Stato) { $StatoCsv = $c.Stato }
+            elseif ($ops.Count -eq 0) { $StatoCsv = 'UGUALE' }
+            else { $StatoCsv = 'MODIFICATO' }
+            $TabCsv.Add([PSCustomObject][ordered]@{
+                RunId          = $Timestamp
+                AppVecchiaId   = $AppIdVecchia
+                AppVecchiaNome = $InfoVecchia.name
+                AppNuovaId     = $AppIdNuova
+                AppNuovaNome   = $InfoNuova.name
+                Tab            = $c.Nome
+                Stato          = $StatoCsv
+                RigheAggiunte  = $piu
+                RigheRimosse   = $meno
+            })
+        }
 
         if ($ops.Count -eq 0 -and -not $c.Stato) { $TabUguali++; continue }
 
@@ -364,6 +411,22 @@ try {
         $Corpo.Add($Linea)
         foreach ($op in $ops) {
             $Corpo.Add(("[ {0} | Riga {1,4} ] {2}" -f $op.Tipo, $op.Riga, $op.Testo))
+            if ($EsportaCsv) {
+                $isCommento = 0
+                if ($op.Testo.TrimStart().StartsWith('//')) { $isCommento = 1 }
+                $RigheCsv.Add([PSCustomObject][ordered]@{
+                    RunId          = $Timestamp
+                    AppVecchiaId   = $AppIdVecchia
+                    AppVecchiaNome = $InfoVecchia.name
+                    AppNuovaId     = $AppIdNuova
+                    AppNuovaNome   = $InfoNuova.name
+                    Tab            = $c.Nome
+                    Tipo           = $op.Tipo
+                    Riga           = $op.Riga
+                    Testo          = $op.Testo
+                    IsCommento     = $isCommento
+                })
+            }
         }
         $Corpo.Add('')
     }
@@ -400,6 +463,14 @@ try {
 
     [System.IO.File]::WriteAllLines($FileReport, $Report.ToArray(), $Utf8Bom)
 
+    # Output opzionale leggibile da un'app Qlik Sense: un paio di CSV per ogni esecuzione
+    if ($EsportaCsv) {
+        $FileCsvRighe = Join-Path $CartellaOut "Diff_Righe_$Timestamp.csv"
+        $FileCsvTab   = Join-Path $CartellaOut "Diff_Tab_$Timestamp.csv"
+        Write-CsvFile -Righe $RigheCsv -Path $FileCsvRighe -Colonne @('RunId','AppVecchiaId','AppVecchiaNome','AppNuovaId','AppNuovaNome','Tab','Tipo','Riga','Testo','IsCommento')
+        Write-CsvFile -Righe $TabCsv   -Path $FileCsvTab   -Colonne @('RunId','AppVecchiaId','AppVecchiaNome','AppNuovaId','AppNuovaNome','Tab','Stato','RigheAggiunte','RigheRimosse')
+    }
+
     if ($TabDiversi -eq 0) {
         Write-Host "Nessuna differenza trovata!" -ForegroundColor Green
     } else {
@@ -408,6 +479,10 @@ try {
     Write-Host "File QVS Old : $FileQvsVecchio" -ForegroundColor Gray
     Write-Host "File QVS New : $FileQvsNuovo" -ForegroundColor Gray
     Write-Host "Report diff  : $FileReport" -ForegroundColor Green
+    if ($EsportaCsv) {
+        Write-Host "CSV righe    : $FileCsvRighe" -ForegroundColor Green
+        Write-Host "CSV tab      : $FileCsvTab" -ForegroundColor Green
+    }
 }
 finally {
     # Pulizia dei .qvf temporanei, anche in caso di errore
