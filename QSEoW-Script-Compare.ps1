@@ -42,6 +42,11 @@ Optional switch. In addition to the .txt report, writes two CSV files (UTF-8 wit
 Tipo is "+" (line only in the new app) or "-" (line only in the old app).
 IsCommento is 1 when the line starts with "//", otherwise 0.
 
+.PARAMETER ConservaQvf
+Optional switch, for troubleshooting. Keeps a copy of the two exported .qvf files in the
+output folder instead of discarding them. Combine with -Verbose to see in which stream of the
+.qvf the script was found.
+
 .EXAMPLE
 .\QSEoW-Script-Compare.ps1 -AppIdVecchia "b1b98848-7813-40ca-9563-8585230c189a" -AppIdNuova "869db585-502c-4454-b6d6-2e7654b87fb7"
 
@@ -84,7 +89,10 @@ param(
     [string]$CartellaOut = "out-path",
 
     [Parameter(Mandatory=$false)]
-    [switch]$EsportaCsv
+    [switch]$EsportaCsv,
+
+    [Parameter(Mandatory=$false)]
+    [switch]$ConservaQvf
 )
 
 $ErrorActionPreference = 'Stop'
@@ -115,6 +123,10 @@ function Get-ScriptDaQvf {
         throw "Errore: il file $QvfPath non e' stato creato."
     }
 
+    if ($ConservaQvf) {
+        Copy-Item -LiteralPath $QvfPath -Destination (Join-Path $CartellaOut "${Prefisso}_${AppId}.qvf") -Force
+    }
+
     $Bytes = [System.IO.File]::ReadAllBytes($QvfPath)
     $ScriptTrovato = $null
 
@@ -132,18 +144,25 @@ function Get-ScriptDaQvf {
 
                 if ($TestoDecompresso -match 'ThousandSep|DecimalSep|MonthNames|LOAD\s+|SET\s+|LET\s+') {
                     if ($TestoDecompresso.TrimStart().StartsWith("{")) {
+                        $Candidato = $null
                         try {
                             $JsonObj = $TestoDecompresso | ConvertFrom-Json
-                            if ($JsonObj.qScript) { $ScriptTrovato = $JsonObj.qScript; break }
-                            if ($JsonObj.script)  { $ScriptTrovato = $JsonObj.script;  break }
+                            if ($JsonObj.qScript)    { $Candidato = $JsonObj.qScript }
+                            elseif ($JsonObj.script) { $Candidato = $JsonObj.script }
                         } catch {
                             if ($TestoDecompresso -match '"q?script"\s*:\s*"((?:[^"\\]|\\.)*)"') {
-                                $ScriptTrovato = [System.Text.RegularExpressions.Regex]::Unescape($Matches[1])
-                                break
+                                $Candidato = [System.Text.RegularExpressions.Regex]::Unescape($Matches[1])
                             }
+                        }
+                        # Uno script vuoto o fatto di soli spazi non e' mai un risultato valido: si continua a cercare
+                        if (-not [string]::IsNullOrWhiteSpace($Candidato)) {
+                            $ScriptTrovato = $Candidato
+                            Write-Verbose "App ${AppId}: script trovato nello stream all'offset $i ($($ScriptTrovato.Length) caratteri)."
+                            break
                         }
                     } else {
                         $ScriptTrovato = $TestoDecompresso
+                        Write-Verbose "App ${AppId}: testo trovato nello stream all'offset $i ($($ScriptTrovato.Length) caratteri)."
                         break
                     }
                 }
@@ -154,7 +173,7 @@ function Get-ScriptDaQvf {
     }
 
     if ($null -eq $ScriptTrovato) {
-        throw "Impossibile estrarre lo script decompresso dal file .qvf per l'app $AppId."
+        throw "Impossibile estrarre uno script non vuoto dal file .qvf per l'app $AppId (lo script dell'app potrebbe essere vuoto, oppure il formato del .qvf non e' riconosciuto). Riprova con -ConservaQvf -Verbose per analizzare il file."
     }
     return $ScriptTrovato
 }
