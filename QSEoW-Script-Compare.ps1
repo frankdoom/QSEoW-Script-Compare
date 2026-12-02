@@ -28,7 +28,7 @@
     Connects to the default server, extracts both scripts, and saves the .qvs files and diff report to the default output folder.
 
 .EXAMPLE
-    .\ConfrontaScript.ps1 -AppIdVecchia "11111111-1111-1111-1111-111111111111" -AppIdNuova "22222222-2222-2222-2222-222222222222" -Server "qlik.company.local" -CartellaOut "D:\Reports"
+    .\QSEoW-Script-Compare.ps1 -AppIdVecchia "11111111-1111-1111-1111-111111111111" -AppIdNuova "22222222-2222-2222-2222-222222222222" -Server "qlik.company.local" -CartellaOut "D:\Reports"
 
     Compares two apps on a specific Qlik Sense server and outputs the results to D:\Reports.
 
