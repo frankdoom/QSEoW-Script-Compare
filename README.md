@@ -15,6 +15,7 @@ Typical use: check what changed between the **Production** version of an app and
 - **Blank lines ignored**, but still counted: line numbers match the ones in the Qlik script editor (numbered per tab, starting from 1).
 - **Added/removed tabs** are reported as `[SOLO NELLA NUOVA]` / `[SOLO NELLA VECCHIA]` (new-only / old-only).
 - **One report file**, written in a single operation, with a summary of the tabs that changed.
+- **Optional CSV output** (`-EsportaCsv`) to analyse the differences in a Qlik Sense app: one pair of files per run.
 - **Parameter validation** (valid and different GUIDs, valid output path) and **clean-up** of temporary `.qvf` files even when something fails.
 
 ## Prerequisites
@@ -57,12 +58,13 @@ With an explicit server and output folder:
 | `-AppIdNuova` | yes | GUID of the target app (e.g. UAT / new release). Must differ from `-AppIdVecchia`. |
 | `-Server` | no | QSEoW hostname or FQDN. Default: `server-address` (placeholder, edit it). |
 | `-CartellaOut` | no | Output folder, created if missing. Default: `out-path` (placeholder, edit it). |
+| `-EsportaCsv` | no | Switch. Also writes two CSV files (one pair per run) that can be loaded in a Qlik Sense app. See [Qlik-ready CSV output](#qlik-ready-csv-output-optional). |
 
 The app GUIDs can be found in the QMC (Apps) or in the app URL.
 
 ## Output
 
-Three files are written to the output folder, all with the same timestamp:
+Three files are written to the output folder, all with the same timestamp (plus two CSV files with `-EsportaCsv`, see below):
 
 | File | Content |
 |---|---|
@@ -115,6 +117,27 @@ TAB: Sub  (+2 / -2)
 ```
 
 If the two scripts are identical, the report says so and no tab sections are written.
+
+### Qlik-ready CSV output (optional)
+
+With `-EsportaCsv`, two more files are written for each run, so the differences can be filtered and kept over time in a Qlik Sense app:
+
+```powershell
+.\QSEoW-Script-Compare.ps1 -AppIdVecchia "<old GUID>" -AppIdNuova "<new GUID>" -EsportaCsv
+```
+
+Both files are UTF-8 (with BOM), use `;` as the delimiter and have a header row. One pair of files is created per run (the timestamp is part of the name), so previous runs are never overwritten and can be loaded together with a wildcard (`Diff_Righe_*.csv`).
+
+| File | One row per | Columns |
+|---|---|---|
+| `Diff_Righe_<timestamp>.csv` | changed line | `RunId`, `AppVecchiaId`, `AppVecchiaNome`, `AppNuovaId`, `AppNuovaNome`, `Tab`, `Tipo`, `Riga`, `Testo`, `IsCommento` |
+| `Diff_Tab_<timestamp>.csv` | tab (including unchanged ones) | `RunId`, `AppVecchiaId`, `AppVecchiaNome`, `AppNuovaId`, `AppNuovaNome`, `Tab`, `Stato`, `RigheAggiunte`, `RigheRimosse` |
+
+- `RunId` is the run timestamp and links the two files.
+- `Tipo` is `+` (line only in the new app) or `-` (line only in the old app); `Riga` is the line number inside the tab.
+- `IsCommento` is `1` when the line starts with `//`, so comment-only changes (changelog, commented-out code) can be filtered out. Block comments (`/* ... */`) are not detected.
+- `Stato` is `UGUALE`, `MODIFICATO`, `SOLO NELLA VECCHIA` or `SOLO NELLA NUOVA`.
+- If there are no differences, `Diff_Righe_*.csv` contains only the header row.
 
 ## How it works
 
